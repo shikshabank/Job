@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUser(data) {
+      return data.uid == request.auth.uid &&
+             data.email is string &&
+             data.role in ['candidate', 'employer'];
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && 
+                      request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL', 'bio', 'title', 'skills', 'location', 'companyName', 'website']);
+    }
+
+    function isValidJob(data) {
+      return data.employerId == request.auth.uid &&
+             data.title is string && data.title.size() > 0 &&
+             data.status in ['open', 'closed'];
+    }
+
+    match /jobs/{jobId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidJob(request.resource.data);
+      allow update: if isSignedIn() && resource.data.employerId == request.auth.uid && isValidJob(request.resource.data);
+      allow delete: if isSignedIn() && resource.data.employerId == request.auth.uid;
+    }
+
+    function isValidApplication(data) {
+      return (data.candidateId == request.auth.uid || data.employerId == request.auth.uid) &&
+             data.status in ['pending', 'reviewed', 'interviewing', 'hired', 'rejected'];
+    }
+
+    match /applications/{applicationId} {
+      allow read: if isSignedIn() && (resource.data.candidateId == request.auth.uid || resource.data.employerId == request.auth.uid);
+      allow create: if isSignedIn() && request.resource.data.candidateId == request.auth.uid && isValidApplication(request.resource.data);
+      allow update: if isSignedIn() && 
+                      (resource.data.employerId == request.auth.uid || resource.data.candidateId == request.auth.uid) &&
+                      isValidApplication(request.resource.data);
+    }
+  }
+}
